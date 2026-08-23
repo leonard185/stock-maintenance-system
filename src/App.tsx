@@ -13,6 +13,7 @@ import Reports from "./pages/reports/Reports";
 import Settings from "./pages/settings/Settings";
 import Transactions from "./pages/transactions/Transactions";
 import Users from "./pages/users/users";
+import Home from "./pages/home/home";
 
 import ProtectedRoute from "./components/auth/ProtectedRoute";
 
@@ -20,8 +21,7 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Navigate to="/register" replace />} />
-
+        <Route path="/" element={<Home />} />
         <Route path="/register" element={<Register />} />
         <Route path="/login" element={<Login />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />

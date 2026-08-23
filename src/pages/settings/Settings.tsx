@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
+import { useAuth } from "../../context/useAuth";
 
 interface Profile {
   id: string;
   full_name: string;
   role: string;
   created_at: string;
+  updated_at?: string;
 }
 
 function Settings() {
+  const { profile: authProfile } = useAuth();
+
   const [profile, setProfile] = useState<Profile | null>(null);
 
   const [fullName, setFullName] = useState("");
@@ -17,37 +21,84 @@ function Settings() {
 
   const [saving, setSaving] = useState(false);
 
+  const [resettingPassword, setResettingPassword] = useState(false);
+
   const [message, setMessage] = useState("");
+
+  const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
     let cancelled = false;
 
     const fetchProfile = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      setLoading(true);
+      setErrorMessage("");
 
-      if (!user || cancelled) {
-        setLoading(false);
-        return;
-      }
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
 
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("id,full_name,role,created_at")
-        .eq("id", user.id)
-        .single();
+        if (userError) {
+          console.error("Get user error:", userError);
 
-      if (cancelled) return;
+          if (!cancelled) {
+            setErrorMessage("Unable to load your account.");
+            setLoading(false);
+          }
 
-      if (error) {
-        console.error("Profile error:", error);
-      } else if (data) {
+          return;
+        }
+
+        if (!user) {
+          if (!cancelled) {
+            setErrorMessage("You are not logged in.");
+            setLoading(false);
+          }
+
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("id, full_name, role, created_at, updated_at")
+          .eq("id", user.id)
+          .maybeSingle();
+
+        if (cancelled) {
+          return;
+        }
+
+        if (error) {
+          console.error("Profile fetch error:", error);
+
+          setErrorMessage(`Failed to load profile: ${error.message}`);
+
+          setLoading(false);
+          return;
+        }
+
+        if (!data) {
+          setErrorMessage("Your profile record was not found.");
+
+          setLoading(false);
+          return;
+        }
+
         setProfile(data);
-        setFullName(data.full_name);
-      }
+        setFullName(data.full_name ?? "");
 
-      setLoading(false);
+        setLoading(false);
+      } catch (error) {
+        console.error("Settings error:", error);
+
+        if (!cancelled) {
+          setErrorMessage("Something went wrong while loading settings.");
+
+          setLoading(false);
+        }
+      }
     };
 
     fetchProfile();
@@ -58,62 +109,114 @@ function Settings() {
   }, []);
 
   const saveProfile = async () => {
-    if (!profile) return;
+    if (!profile) {
+      setErrorMessage("Profile information is not loaded.");
+      return;
+    }
 
     const trimmedName = fullName.trim();
 
     if (!trimmedName) {
-      setMessage("Full name cannot be empty.");
+      setErrorMessage("Full name cannot be empty.");
       return;
     }
 
     setSaving(true);
     setMessage("");
+    setErrorMessage("");
 
-    const { error } = await supabase
-      .from("profiles")
-      .update({
-        full_name: trimmedName,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", profile.id);
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
-    if (error) {
-      console.error("Update profile error:", error);
+      if (userError || !user) {
+        setErrorMessage("Your session has expired. Please log in again.");
+        setSaving(false);
+        return;
+      }
 
-      setMessage("Failed to update profile.");
-    } else {
-      setProfile({
-        ...profile,
-        full_name: trimmedName,
-      });
+      const { error } = await supabase
+        .from("profiles")
+        .update({
+          full_name: trimmedName,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", user.id);
+
+      if (error) {
+        console.error("Update profile error:", error);
+
+        setErrorMessage(`Failed to update profile: ${error.message}`);
+
+        setSaving(false);
+        return;
+      }
+
+      setProfile((current) =>
+        current
+          ? {
+              ...current,
+              full_name: trimmedName,
+            }
+          : current,
+      );
 
       setMessage("Profile updated successfully.");
+    } catch (error) {
+      console.error("Save profile error:", error);
+
+      setErrorMessage(
+        "An unexpected error occurred while saving your profile.",
+      );
     }
 
     setSaving(false);
   };
-
   const changePassword = async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    setResettingPassword(true);
+    setMessage("");
+    setErrorMessage("");
 
-    if (!user?.email) {
-      setMessage("No email address is associated with this account.");
-      return;
-    }
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
-    const { error } = await supabase.auth.resetPasswordForEmail(user.email);
+      if (userError || !user?.email) {
+        setErrorMessage("No email address is associated with this account.");
 
-    if (error) {
+        setResettingPassword(false);
+        return;
+      }
+
+      const redirectUrl = `${window.location.origin}/auth/reset-password`;
+
+      const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
+        redirectTo: redirectUrl,
+      });
+
+      if (error) {
+        console.error("Password reset error:", error);
+
+        setErrorMessage(
+          `Failed to send password reset email: ${error.message}`,
+        );
+
+        setResettingPassword(false);
+        return;
+      }
+
+      setMessage("Password reset instructions have been sent to your email.");
+    } catch (error) {
       console.error("Password reset error:", error);
 
-      setMessage("Failed to send password reset email.");
-      return;
+      setErrorMessage("Unable to send password reset email.");
     }
 
-    setMessage("Password reset instructions have been sent to your email.");
+    setResettingPassword(false);
   };
 
   if (loading) {
@@ -134,6 +237,8 @@ function Settings() {
         </div>
       </div>
 
+      {/* PROFILE */}
+
       <div className="content-panel">
         <h2>Profile</h2>
 
@@ -144,31 +249,52 @@ function Settings() {
             type="text"
             value={fullName}
             onChange={(event) => setFullName(event.target.value)}
+            disabled={saving}
           />
+        </div>
+
+        <div className="form-group">
+          <label>Email</label>
+
+          <input type="email" value={authProfile?.email ?? ""} disabled />
         </div>
 
         <div className="form-group">
           <label>Role</label>
 
-          <input type="text" value={profile?.role ?? ""} disabled />
+          <input
+            type="text"
+            value={profile?.role ?? authProfile?.role ?? ""}
+            disabled
+          />
         </div>
 
         <button type="button" onClick={saveProfile} disabled={saving}>
           {saving ? "Saving..." : "Save Changes"}
         </button>
-
-        {message && <p className="form-message">{message}</p>}
       </div>
+
+      {/* SECURITY */}
 
       <div className="content-panel">
         <h2>Security</h2>
 
-        <p>You can request a password reset email for your account.</p>
+        <p>Request a password reset email for your account.</p>
 
-        <button type="button" onClick={changePassword}>
-          Reset Password
+        <button
+          type="button"
+          onClick={changePassword}
+          disabled={resettingPassword}
+        >
+          {resettingPassword ? "Sending..." : "Reset Password"}
         </button>
       </div>
+
+      {/* MESSAGES */}
+
+      {message && <p className="form-message">{message}</p>}
+
+      {errorMessage && <p className="form-message error">{errorMessage}</p>}
     </div>
   );
 }
