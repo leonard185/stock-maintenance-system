@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { useAuth } from "../../context/useAuth";
 
 interface Profile {
   id: string;
@@ -11,20 +10,16 @@ interface Profile {
 }
 
 function Settings() {
-  const { profile: authProfile } = useAuth();
-
   const [profile, setProfile] = useState<Profile | null>(null);
 
   const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
 
   const [loading, setLoading] = useState(true);
-
   const [saving, setSaving] = useState(false);
-
   const [resettingPassword, setResettingPassword] = useState(false);
 
   const [message, setMessage] = useState("");
-
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
@@ -60,6 +55,12 @@ function Settings() {
           return;
         }
 
+        // Email comes from Supabase Auth
+        if (!cancelled) {
+          setEmail(user.email ?? "");
+        }
+
+        // Profile information comes from the profiles table
         const { data, error } = await supabase
           .from("profiles")
           .select("id, full_name, role, created_at, updated_at")
@@ -74,28 +75,24 @@ function Settings() {
           console.error("Profile fetch error:", error);
 
           setErrorMessage(`Failed to load profile: ${error.message}`);
-
           setLoading(false);
           return;
         }
 
         if (!data) {
           setErrorMessage("Your profile record was not found.");
-
           setLoading(false);
           return;
         }
 
         setProfile(data);
         setFullName(data.full_name ?? "");
-
         setLoading(false);
       } catch (error) {
         console.error("Settings error:", error);
 
         if (!cancelled) {
-          setErrorMessage("Something went wrong while loading settings.");
-
+          setErrorMessage("Something went wrong while loading your settings.");
           setLoading(false);
         }
       }
@@ -149,7 +146,6 @@ function Settings() {
         console.error("Update profile error:", error);
 
         setErrorMessage(`Failed to update profile: ${error.message}`);
-
         setSaving(false);
         return;
       }
@@ -174,6 +170,7 @@ function Settings() {
 
     setSaving(false);
   };
+
   const changePassword = async () => {
     setResettingPassword(true);
     setMessage("");
@@ -232,7 +229,6 @@ function Settings() {
       <div className="page-header">
         <div>
           <h1>Settings</h1>
-
           <p>Manage your account settings.</p>
         </div>
       </div>
@@ -256,17 +252,13 @@ function Settings() {
         <div className="form-group">
           <label>Email</label>
 
-          <input type="email" value={authProfile?.email ?? ""} disabled />
+          <input type="email" value={email} disabled />
         </div>
 
         <div className="form-group">
           <label>Role</label>
 
-          <input
-            type="text"
-            value={profile?.role ?? authProfile?.role ?? ""}
-            disabled
-          />
+          <input type="text" value={profile?.role ?? ""} disabled />
         </div>
 
         <button type="button" onClick={saveProfile} disabled={saving}>
